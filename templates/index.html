@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Automated Trading Dashboard</title>
+    <!-- Bootstrap CSS -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #f8f9fa; font-family: 'Inter', sans-serif; }
+        .card { border-radius: 0.75rem; box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1); }
+        .card-header { background-color: #343a40; color: white; border-top-left-radius: 0.75rem; border-top-right-radius: 0.75rem; }
+        .table-hover tbody tr:hover { background-color: #e9ecef; }
+        .positive-pnl, .price-up { color: #28a745; }
+        .negative-pnl, .price-down { color: #dc3545; }
+    </style>
+</head>
+<body>
+    <div class="container-fluid p-4">
+        <h1 class="text-center mb-4">Automated Stock Trading Simulator</h1>
+
+        <!-- Portfolio Summary -->
+        <div class="row mb-4">
+            <div class="col-md-4"><div class="card text-center"><div class="card-body"><h5 class="card-title">Total Capital</h5><p class="card-text fs-4" id="total-capital">₹0.00</p></div></div></div>
+            <div class="col-md-4"><div class="card text-center"><div class="card-body"><h5 class="card-title">Available Funds</h5><p class="card-text fs-4" id="available-funds">₹0.00</p></div></div></div>
+            <div class="col-md-4"><div class="card text-center"><div class="card-body"><h5 class="card-title">Total P&L</h5><p class="card-text fs-4" id="total-pnl">₹0.00</p></div></div></div>
+        </div>
+
+        <div class="row">
+            <!-- Left Column -->
+            <div class="col-lg-6">
+                <!-- Current Holdings -->
+                <div class="card mb-4">
+                    <div class="card-header"><h5 class="mb-0">Current Holdings</h5></div>
+                    <div class="card-body">
+                        <table class="table table-hover"><thead class="table-light"><tr><th>Symbol</th><th>Quantity</th><th>Buy Price</th><th>LTP</th><th>P&L</th></tr></thead><tbody id="holdings-table"></tbody></table>
+                    </div>
+                </div>
+
+                <!-- NEW: F&O Holdings -->
+                <div class="card mb-4">
+                    <div class="card-header"><h5 class="mb-0">F&O Positions</h5></div>
+                    <div class="card-body">
+                        <table class="table table-hover"><thead class="table-light"><tr><th>Symbol</th><th>Expiry</th><th>Quantity</th><th>Buy Price</th><th>LTP</th><th>P&L</th></tr></thead><tbody id="fno-holdings-table"></tbody></table>
+                    </div>
+                </div>
+
+                <!-- Watchlist -->
+                <div class="card">
+                    <div class="card-header"><h5 class="mb-0">Market Watch</h5></div>
+                    <div class="card-body">
+                        <table class="table"><thead class="table-light"><tr><th>Symbol</th><th>Price</th><th>Change</th><th>% Change</th></tr></thead><tbody id="watchlist-table"></tbody></table>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column -->
+            <div class="col-lg-6">
+                 <!-- Performance Chart -->
+                 <div class="card mb-4">
+                    <div class="card-header"><h5 class="mb-0">Portfolio Performance</h5></div>
+                    <div class="card-body"><canvas id="performanceChart"></canvas></div>
+                </div>
+
+                <!-- Order History -->
+                <div class="card">
+                    <div class="card-header"><h5 class="mb-0">Order History</h5></div>
+                    <div class="card-body" style="max-height: 400px; overflow-y: auto;">
+                        <table class="table table-sm"><thead class="table-light"><tr><th>Timestamp</th><th>Symbol</th><th>Type</th><th>Qty</th><th>Price</th></tr></thead><tbody id="order-history-table"></tbody></table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript -->
+    <script>
+        function formatCurrency(value) {
+            return `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        }
+
+        async function fetchData(url) {
+            try {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+                return response.json();
+            } catch (error) {
+                console.error(`Fetch error for ${url}:`, error);
+                return []; // Return empty array on error to prevent crashes
+            }
+        }
+
+        async function updatePortfolioSummary() {
+            const data = await fetchData('/api/portfolio');
+            if(data.total_capital === undefined) return;
+            document.getElementById('total-capital').innerText = formatCurrency(data.total_capital);
+            document.getElementById('available-funds').innerText = formatCurrency(data.available_funds);
+            const pnlElement = document.getElementById('total-pnl');
+            pnlElement.innerText = formatCurrency(data.total_pnl);
+            pnlElement.className = `card-text fs-4 ${data.total_pnl >= 0 ? 'positive-pnl' : 'negative-pnl'}`;
+        }
+
+        async function updateHoldings() {
+            const data = await fetchData('/api/holdings');
+            const tableBody = document.getElementById('holdings-table');
+            tableBody.innerHTML = '';
+            data.forEach(h => {
+                const pnlClass = h.pnl >= 0 ? 'positive-pnl' : 'negative-pnl';
+                tableBody.innerHTML += `<tr><td>${h.symbol}</td><td>${h.quantity}</td><td>${formatCurrency(h.buy_price)}</td><td>${formatCurrency(h.ltp)}</td><td class="${pnlClass}">${formatCurrency(h.pnl)}</td></tr>`;
+            });
+        }
+        
+        // NEW: Function to update F&O holdings table
+        async function updateFnoHoldings() {
+            const data = await fetchData('/api/fno_holdings');
+            const tableBody = document.getElementById('fno-holdings-table');
+            tableBody.innerHTML = '';
+            data.forEach(h => {
+                const pnlClass = h.pnl >= 0 ? 'positive-pnl' : 'negative-pnl';
+                tableBody.innerHTML += `<tr><td>${h.symbol}</td><td>${h.expiry_date}</td><td>${h.quantity}</td><td>${formatCurrency(h.buy_price)}</td><td>${formatCurrency(h.ltp)}</td><td class="${pnlClass}">${formatCurrency(h.pnl)}</td></tr>`;
+            });
+        }
+
+        async function updateOrderHistory() {
+            const data = await fetchData('/api/order_history');
+            const tableBody = document.getElementById('order-history-table');
+            tableBody.innerHTML = '';
+            data.forEach(o => {
+                const typeClass = o.order_type === 'BUY' ? 'text-success fw-bold' : 'text-danger fw-bold';
+                tableBody.innerHTML += `<tr><td>${o.timestamp}</td><td>${o.symbol}</td><td class="${typeClass}">${o.order_type}</td><td>${o.quantity}</td><td>${formatCurrency(o.price)}</td></tr>`;
+            });
+        }
+
+        async function updateWatchlist() {
+            const data = await fetchData('/api/watchlist_data');
+            const tableBody = document.getElementById('watchlist-table');
+            tableBody.innerHTML = '';
+            data.forEach(stock => {
+                const changeClass = stock.change >= 0 ? 'price-up' : 'price-down';
+                tableBody.innerHTML += `<tr><td>${stock.symbol}</td><td class="${changeClass}">${formatCurrency(stock.lastPrice)}</td><td class="${changeClass}">${stock.change.toFixed(2)}</td><td class="${changeClass}">${stock.pChange.toFixed(2)}%</td></tr>`;
+            });
+        }
+
+        function createPerformanceChart() {
+            const ctx = document.getElementById('performanceChart').getContext('2d');
+            new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: ['Day 1', 'Day 2', 'Day 3', 'Day 4', 'Day 5', 'Day 6'],
+                    datasets: [{
+                        label: 'Portfolio Value',
+                        data: [1000000, 1005000, 1010000, 1008000, 1015000, 1020000],
+                        borderColor: 'rgba(75, 192, 192, 1)',
+                        backgroundColor: 'rgba(75, 192, 192, 0.2)',
+                        fill: true,
+                        tension: 0.1
+                    }]
+                },
+                options: { responsive: true, maintainAspectRatio: false }
+            });
+        }
+
+        function updateAllData() {
+            updatePortfolioSummary();
+            updateHoldings();
+            updateFnoHoldings(); // <-- Added this call
+            updateOrderHistory();
+            updateWatchlist();
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            updateAllData();
+            createPerformanceChart();
+            setInterval(updateAllData, 30000); // Refresh every 30 seconds
+        });
+    </script>
+</body>
+</html>
